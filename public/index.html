@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Cursor History Browser</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>🔍 Cursor History Browser</h1>
+      <p>Browse and analyze Cursor/VSCode workspace storage</p>
+    </header>
+
+    <div class="input-section">
+      <div class="input-group">
+        <label for="workspace-path">Workspace Storage Path:</label>
+        <input
+          type="text"
+          id="workspace-path"
+          placeholder="H:\temp\workspaceStorage or /mnt/h/temp/workspaceStorage"
+          value="H:\temp\workspaceStorage"
+        >
+      </div>
+      <button id="scan-btn" class="btn btn-primary">📂 Scan Workspaces</button>
+      <button id="query-all-btn" class="btn btn-secondary">🔎 Query All Databases</button>
+    </div>
+
+    <div id="loading" class="loading hidden">
+      <div class="spinner"></div>
+      <p>Scanning workspaces...</p>
+    </div>
+
+    <div id="results" class="results hidden">
+      <div class="stats">
+        <div class="stat-card">
+          <div class="stat-value" id="total-workspaces">0</div>
+          <div class="stat-label">Total Workspaces</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-value" id="unique-paths">0</div>
+          <div class="stat-label">Unique Paths</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-value" id="total-records">0</div>
+          <div class="stat-label">DB Records Found</div>
+        </div>
+      </div>
+
+      <div class="tree-container">
+        <h2>📁 Workspace Tree</h2>
+        <div class="filter-section">
+          <input
+            type="text"
+            id="filter-input"
+            placeholder="Filter workspaces..."
+            class="filter-input"
+          >
+        </div>
+        <div id="tree" class="tree"></div>
+      </div>
+    </div>
+
+    <div id="db-results" class="db-results hidden">
+      <h2>🗄️ Database Query Results</h2>
+      <div id="db-content"></div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

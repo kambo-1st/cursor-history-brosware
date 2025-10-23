@@ -10,6 +10,16 @@ A Node.js web application to browse and visualize Cursor/VSCode workspace storag
 - 🗄️ Queries SQLite databases (state.vscdb) for AI chat history and prompts
 - 🎨 Beautiful, interactive web interface with filtering capabilities
 - 📊 Visual display of database query results with JSON formatting
+- 📅 **Timeline Visualization** for `aiService.generations` - displays AI interactions as a conversation timeline with:
+  - **Full prompt text display** - Shows your actual questions/prompts to the AI
+  - **Collapsible long prompts** - Automatically collapses prompts longer than 5 lines with "Show more" button
+  - **Expand All / Collapse All** - Master button to expand or collapse all long prompts at once
+  - **Smart prompt merging** - Automatically matches prompts with their corresponding generations
+  - Color-coded generation types (Composer, Chat, Apply)
+  - Relative timestamps ("2 hours ago")
+  - Statistics breakdown by type
+  - Hover effects and smooth animations
+  - Prominent visual distinction for prompts vs descriptions
 
 ## Installation
 
@@ -25,9 +35,10 @@ npm start
 ```
 
 2. Open your browser and navigate to:
-```
-http://localhost:3001
-```
+   - **Linux/macOS:** `http://localhost:3001`
+   - **Windows:** `http://localhost:4001`
+
+   **Note:** If the default port is already in use, the server will automatically find the next available port (e.g., 3002, 3003, or 4002, 4003) and display the actual URL in the console.
 
 3. Enter your workspace storage path:
    - Windows: `H:\temp\workspaceStorage`
@@ -57,7 +68,13 @@ VS Code/Cursor stores workspace data in directories named with MD5 hashes:
 
 The application queries the following keys from `state.vscdb`:
 - `aiService.prompts` - AI service prompts history
+- `aiService.generations` - AI generation timeline (displayed as interactive timeline)
+  - **Composer** (✏️) - Multi-file editing requests
+  - **Chat** (💬) - AI chat interactions
+  - **Apply** (✅) - Code application actions
 - `workbench.panel.aichat.view.aichat.chatdata` - AI chat data
+
+The `aiService.generations` data is automatically formatted as a beautiful conversation timeline with statistics, timestamps, and color-coded entries.
 
 You can modify these keys in the code to query other data.
 
@@ -158,6 +175,112 @@ To run in development mode with auto-reload:
 ```bash
 npm run dev
 ```
+
+## Running with Docker
+
+### Quick Start with Docker Compose
+
+1. Edit `docker-compose.yml` and update the volume path to your workspace storage location:
+```yaml
+volumes:
+  - /your/path/to/workspaceStorage:/workspace:ro
+```
+
+2. Start the container:
+```bash
+docker-compose up -d
+```
+
+3. Access the application at `http://localhost:3001`
+
+4. Stop the container:
+```bash
+docker-compose down
+```
+
+### Manual Docker Build and Run
+
+**Build the image:**
+```bash
+docker build -t cursor-history-browser .
+```
+
+**Run the container:**
+```bash
+docker run -d \
+  --name cursor-history-browser \
+  -p 3001:3001 \
+  -v /mnt/h/temp/workspaceStorage:/workspace:ro \
+  cursor-history-browser
+```
+
+**View logs:**
+```bash
+docker logs cursor-history-browser
+```
+
+**Stop and remove:**
+```bash
+docker stop cursor-history-browser
+docker rm cursor-history-browser
+```
+
+### Docker Notes
+
+- The container exposes port 3001
+- Mount your workspace storage as a volume (read-only recommended)
+- The application auto-detects the workspace path inside the container
+- Health checks are configured to monitor container status
+- Restart policy: `unless-stopped` (in docker-compose)
+
+## Releases
+
+### Download Pre-built Executables
+
+The easiest way to get started is to download pre-built executables from the [Releases](../../releases) page:
+
+1. Go to the [Releases](../../releases) page
+2. Download the executable for your platform:
+   - **Windows**: `cursor-history-browser-win.exe`
+   - **Linux**: `cursor-history-browser-linux`
+   - **macOS**: `cursor-history-browser-macos`
+3. Run the executable directly (no installation required)
+
+**All web interface files are bundled inside the executable - no additional files needed!**
+
+### Building Standalone Executables
+
+You can also build standalone executables yourself using `pkg`. These executables bundle Node.js and all dependencies, so they can run without requiring Node.js to be installed.
+
+#### Build for all platforms:
+
+```bash
+npm run build
+```
+
+This creates standalone executables in the `dist/` folder:
+- `cursor-history-browser-linux` (Linux x64)
+- `cursor-history-browser-win.exe` (Windows x64)
+- `cursor-history-browser-macos` (macOS x64)
+
+See [BUILD.md](BUILD.md) for detailed build instructions.
+
+### Automated Releases
+
+This project uses GitHub Actions to automatically build and publish executables:
+
+1. **Create a version tag:**
+   ```bash
+   git tag v1.0.0
+   git push origin v1.0.0
+   ```
+
+2. **GitHub Actions automatically:**
+   - Builds executables for all platforms
+   - Creates a GitHub Release
+   - Uploads executables as release assets
+
+See [RELEASE.md](RELEASE.md) for detailed release instructions.
 
 ## License
 

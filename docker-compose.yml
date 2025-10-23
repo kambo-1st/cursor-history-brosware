@@ -1,0 +1,21 @@
+version: '3.8'
+
+services:
+  cursor-history-browser:
+    build: .
+    container_name: cursor-history-browser
+    ports:
+      - "3001:3001"
+    volumes:
+      # Mount your workspace storage directory
+      # Adjust the path on the left side to your actual workspaceStorage location
+      - /mnt/h/temp/workspaceStorage:/workspace:ro
+    environment:
+      - NODE_ENV=production
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:3001"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 5s

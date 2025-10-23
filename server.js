@@ -5,11 +5,23 @@ const initSqlJs = require('sql.js');
 const cors = require('cors');
 
 const app = express();
-const PORT = 3001;
+// Use port 4001 on Windows, 3001 on Linux/macOS
+const PORT = process.platform === 'win32' ? 4001 : 3001;
+
+// Detect if running as packaged executable
+const isPackaged = typeof process.pkg !== 'undefined';
+
+// Set correct path for static files
+const publicPath = isPackaged
+  ? path.join(__dirname, 'public')  // pkg bundles files into __dirname
+  : path.join(__dirname, 'public');
 
 app.use(cors());
 app.use(express.json());
-app.use(express.static('public'));
+app.use(express.static(publicPath));
+
+// Log the public path for debugging
+console.log(`📂 Serving static files from: ${isPackaged ? 'bundled assets' : publicPath}`);
 
 // Function to scan workspace storage directory
 function scanWorkspaceStorage(workspaceStoragePath) {
@@ -99,12 +111,124 @@ async function queryWorkspaceDb(dbPath, keys) {
     }
 
     stmt.free();
+
+    // Merge prompts with generations if both exist
+    const generationsResult = results.find(r => r.key === 'aiService.generations');
+    const promptsResult = results.find(r => r.key === 'aiService.prompts');
+
+    if (generationsResult && promptsResult) {
+      try {
+        const generations = JSON.parse(generationsResult.value);
+        const prompts = JSON.parse(promptsResult.value);
+
+        // Merge prompts into generations
+        const merged = mergePromptsWithGenerations(generations, prompts);
+        generationsResult.value = JSON.stringify(merged);
+        generationsResult.merged = true;
+      } catch (e) {
+        // If merge fails, keep original data
+        console.error('Failed to merge prompts with generations:', e.message);
+      }
+    }
+
     db.close();
     return { results };
   } catch (error) {
     return { error: error.message };
   }
 }
+
+// Merge prompts with generations
+function mergePromptsWithGenerations(generations, prompts) {
+  if (!Array.isArray(generations) || !Array.isArray(prompts)) {
+    return generations;
+  }
+
+  // Create a map of prompts by approximate timestamp
+  // Prompts don't have timestamps, so we'll match by index for now
+  // This assumes prompts and generations are roughly in the same order
+
+  const merged = generations.map((gen, index) => {
+    // Try to find matching prompt
+    // Strategy 1: Match by index (simple)
+    let matchingPrompt = prompts[index];
+
+    // Strategy 2: If textDescription exists, try to find prompt with similar text
+    if (!matchingPrompt && gen.textDescription) {
+      matchingPrompt = prompts.find(p =>
+        p.text && gen.textDescription.toLowerCase().includes(p.text.toLowerCase().substring(0, 50))
+      );
+    }
+
+    // Strategy 3: Match composer types with commandType 4
+    if (!matchingPrompt && gen.type === 'composer') {
+      const composerPrompts = prompts.filter(p => p.commandType === 4);
+      const composerIndex = generations.filter((g, i) => i <= index && g.type === 'composer').length - 1;
+      matchingPrompt = composerPrompts[composerIndex];
+    }
+
+    return {
+      ...gen,
+      prompt: matchingPrompt ? matchingPrompt.text : null,
+      commandType: matchingPrompt ? matchingPrompt.commandType : null
+    };
+  });
+
+  return merged;
+}
+
+// API endpoint to detect Cursor workspace storage path
+app.get('/api/detect-path', (req, res) => {
+  const os = require('os');
+  const possiblePaths = [];
+
+  // Get home directory
+  const homeDir = os.homedir();
+  const platform = process.platform;
+
+  // Common Cursor workspace storage locations
+  if (platform === 'win32') {
+    // Windows paths
+    possiblePaths.push(
+      path.join(homeDir, 'AppData', 'Roaming', 'Cursor', 'User', 'workspaceStorage')
+    );
+  } else if (platform === 'linux') {
+    // Linux paths (including WSL)
+    possiblePaths.push(
+      path.join(homeDir, '.config', 'Cursor', 'User', 'workspaceStorage')
+    );
+  } else if (platform === 'darwin') {
+    // macOS paths
+    possiblePaths.push(
+      path.join(homeDir, 'Library', 'Application Support', 'Cursor', 'User', 'workspaceStorage')
+    );
+  }
+
+  // Check each path
+  for (const testPath of possiblePaths) {
+    try {
+      if (fs.existsSync(testPath)) {
+        const stat = fs.statSync(testPath);
+        if (stat.isDirectory()) {
+          return res.json({
+            success: true,
+            path: testPath,
+            detected: true
+          });
+        }
+      }
+    } catch (e) {
+      // Continue to next path
+    }
+  }
+
+  // No path found, return fallback
+  res.json({
+    success: true,
+    path: platform === 'linux' ? '/mnt/h/temp/workspaceStorage' : 'H:\\temp\\workspaceStorage',
+    detected: false
+  });
+});
 
 // API endpoint to get workspace tree
 app.post('/api/scan', (req, res) => {
@@ -143,6 +267,7 @@ app.post('/api/query', async (req, res) => {
 
   const defaultKeys = [
     'aiService.prompts',
+    'aiService.generations',
     'workbench.panel.aichat.view.aichat.chatdata'
   ];
 
@@ -173,6 +298,7 @@ app.post('/api/query-all', async (req, res) => {
 
   const defaultKeys = [
     'aiService.prompts',
+    'aiService.generations',
     'workbench.panel.aichat.view.aichat.chatdata'
   ];
 
@@ -192,7 +318,109 @@ app.post('/api/query-all', async (req, res) => {
   res.json({ success: true, results: allResults });
 });
 
-app.listen(PORT, () => {
-  console.log(`🚀 Cursor History Browser running at http://localhost:${PORT}`);
-  console.log(`📁 Ready to browse workspace storage!`);
+// New endpoint to query all databases for a specific workspace path
+app.post('/api/query-workspace-timeline', async (req, res) => {
+  const { workspaceStoragePath, targetWorkspace, md5Hashes } = req.body;
+
+  if (!workspaceStoragePath || !md5Hashes) {
+    return res.status(400).json({ error: 'workspaceStoragePath and md5Hashes are required' });
+  }
+
+  // Convert Windows path if needed
+  let normalizedPath = workspaceStoragePath;
+  if (process.platform === 'linux' && workspaceStoragePath.match(/^[A-Z]:\\/i)) {
+    normalizedPath = workspaceStoragePath.replace(/^([A-Z]):\\/i, (match, drive) => {
+      return `/mnt/${drive.toLowerCase()}/`;
+    }).replace(/\\/g, '/');
+  }
+
+  const results = [];
+  const keys = ['aiService.prompts', 'aiService.generations'];
+
+  // Query each MD5 hash database
+  for (const md5Info of md5Hashes) {
+    const dbPath = path.join(md5Info.fullPath, 'state.vscdb');
+    const result = await queryWorkspaceDb(dbPath, keys);
+
+    if (result.results && result.results.length > 0) {
+      results.push({
+        md5: md5Info.md5,
+        ...result
+      });
+    }
+  }
+
+  // Combine all generations from all databases
+  let allGenerations = [];
+  for (const result of results) {
+    const genRecord = result.results?.find(r => r.key === 'aiService.generations');
+    if (genRecord && genRecord.value) {
+      try {
+        const generations = JSON.parse(genRecord.value);
+        if (Array.isArray(generations)) {
+          allGenerations = allGenerations.concat(generations);
+        }
+      } catch (e) {
+        console.error('Error parsing generations:', e);
+      }
+    }
+  }
+
+  // Sort by timestamp
+  allGenerations.sort((a, b) => a.unixMs - b.unixMs);
+
+  res.json({
+    success: true,
+    workspace: targetWorkspace,
+    totalDatabases: md5Hashes.length,
+    totalGenerations: allGenerations.length,
+    generations: allGenerations
+  });
 });
+
+// Function to find an available port
+function findAvailablePort(startPort, maxAttempts = 10) {
+  return new Promise((resolve, reject) => {
+    let currentPort = startPort;
+    let attempts = 0;
+
+    const tryPort = () => {
+      if (attempts >= maxAttempts) {
+        reject(new Error(`Could not find available port after ${maxAttempts} attempts`));
+        return;
+      }
+
+      const server = app.listen(currentPort)
+        .on('listening', () => {
+          resolve({ server, port: currentPort });
+        })
+        .on('error', (err) => {
+          if (err.code === 'EADDRINUSE') {
+            attempts++;
+            currentPort++;
+            console.log(`⚠️  Port ${currentPort - 1} is in use, trying port ${currentPort}...`);
+            tryPort();
+          } else {
+            reject(err);
+          }
+        });
+    };
+
+    tryPort();
+  });
+}
+
+// Start server with automatic port detection
+findAvailablePort(PORT)
+  .then(({ server, port }) => {
+    console.log(`🚀 Cursor History Browser running at http://localhost:${port}`);
+    console.log(`📁 Ready to browse workspace storage!`);
+
+    if (port !== PORT) {
+      console.log(`ℹ️  Note: Default port ${PORT} was in use, using port ${port} instead`);
+    }
+  })
+  .catch((err) => {
+    console.error('❌ Failed to start server:', err.message);
+    process.exit(1);
+  });

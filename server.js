@@ -378,6 +378,372 @@ app.post('/api/query-workspace-timeline', async (req, res) => {
   });
 });
 
+// ========================================
+// GLOBAL STATE / COMPOSER CONVERSATIONS
+// ========================================
+
+// Function to detect global state database path
+function detectGlobalStatePath() {
+  // Hardcoded path for testing
+  const hardcodedPath = '/mnt/h/temp/globalStorage/state.vscdb';
+  if (fs.existsSync(hardcodedPath)) {
+    return hardcodedPath;
+  }
+
+  const os = require('os');
+  const homeDir = os.homedir();
+  const platform = process.platform;
+
+  const paths = {
+    win32: path.join(homeDir, 'AppData', 'Roaming', 'Cursor', 'User', 'globalStorage'),
+    linux: path.join(homeDir, '.config', 'Cursor', 'User', 'globalStorage'),
+    darwin: path.join(homeDir, 'Library', 'Application Support', 'Cursor', 'User', 'globalStorage')
+  };
+
+  const globalPath = paths[platform];
+  if (!globalPath) return null;
+
+  const dbPath = path.join(globalPath, 'state.vscdb');
+  return fs.existsSync(dbPath) ? dbPath : null;
+}
+
+// Extract text from Lexical editor format
+function extractTextFromLexical(node) {
+  if (!node) return '';
+  if (node.text) return node.text;
+  if (node.children) {
+    return node.children.map(extractTextFromLexical).join('');
+  }
+  return '';
+}
+
+// Extract workspace information from conversation bubbles
+function extractWorkspaceInfo(conversation) {
+  if (!Array.isArray(conversation) || conversation.length === 0) {
+    return { workspaces: [], files: [] };
+  }
+
+  const workspaceSet = new Set();
+  const filesSet = new Set();
+
+  for (const bubble of conversation) {
+    // Extract from relevantFiles
+    if (bubble.relevantFiles && Array.isArray(bubble.relevantFiles)) {
+      bubble.relevantFiles.forEach(file => {
+        filesSet.add(file);
+        // Extract workspace name from path (first part before /)
+        const parts = file.split('/');
+        if (parts.length > 1) {
+          workspaceSet.add(parts[0]);
+        }
+      });
+    }
+
+    // Extract from contextPieces
+    if (bubble.contextPieces && Array.isArray(bubble.contextPieces)) {
+      bubble.contextPieces.forEach(piece => {
+        if (piece.uri) {
+          filesSet.add(piece.uri);
+          const parts = piece.uri.split('/');
+          if (parts.length > 1) {
+            workspaceSet.add(parts[0]);
+          }
+        }
+      });
+    }
+  }
+
+  return {
+    workspaces: Array.from(workspaceSet),
+    files: Array.from(filesSet).slice(0, 20) // Limit to first 20 files
+  };
+}
+
+// Extract conversation bubbles from composer data
+function extractBubbles(conversation) {
+  if (!Array.isArray(conversation)) return [];
+
+  return conversation.map((bubble, index) => {
+    const result = {
+      bubbleNumber: index + 1,
+      type: bubble.type === 1 ? 'USER' : 'ASSISTANT',
+      bubbleId: bubble.bubbleId,
+      userMessage: '',
+      assistantResponse: '',
+      codeBlocks: [],
+      tokenCount: bubble.tokenCount || null
+    };
+
+    if (bubble.type === 1) {
+      // USER bubble - extract user message
+      if (bubble.richText) {
+        try {
+          const richTextData = JSON.parse(bubble.richText);
+          result.userMessage = extractTextFromLexical(richTextData.root).trim();
+        } catch (e) {
+          result.userMessage = bubble.text || '';
+        }
+      } else if (bubble.text) {
+        result.userMessage = bubble.text;
+      }
+    } else {
+      // ASSISTANT bubble - extract assistant response from text field
+      if (bubble.text) {
+        result.assistantResponse = bubble.text;
+      } else if (bubble.richText) {
+        try {
+          const richTextData = JSON.parse(bubble.richText);
+          result.assistantResponse = extractTextFromLexical(richTextData.root).trim();
+        } catch (e) {
+          result.assistantResponse = '';
+        }
+      }
+    }
+
+    // Extract code blocks
+    if (bubble.suggestedCodeBlocks && Array.isArray(bubble.suggestedCodeBlocks)) {
+      result.codeBlocks = bubble.suggestedCodeBlocks.map(block => ({
+        filePath: block.filePath || 'Unknown',
+        code: block.code || '',
+        language: block.language || 'plaintext'
+      }));
+    }
+
+    return result;
+  });
+}
+
+// Extract all composer conversations from global state
+async function extractComposerConversations(globalDbPath) {
+  const SQL = await initSqlJs();
+  const buffer = fs.readFileSync(globalDbPath);
+  const db = new SQL.Database(buffer);
+
+  const query = `
+    SELECT key, value, length(value) as size
+    FROM cursorDiskKV
+    WHERE key LIKE 'composerData:%'
+    ORDER BY key DESC
+  `;
+
+  const conversations = [];
+  const result = db.exec(query);
+
+  if (result.length > 0 && result[0].values) {
+    for (const [key, value, size] of result[0].values) {
+      try {
+        const data = JSON.parse(value.toString());
+        const composerId = key.replace('composerData:', '');
+
+        // Extract workspace information
+        const workspaceInfo = extractWorkspaceInfo(data.conversation);
+
+        const conversation = {
+          composerId,
+          name: data.name || 'Untitled Conversation',
+          createdAt: data.createdAt,
+          lastUpdatedAt: data.lastUpdatedAt,
+          status: data.status || 'unknown',
+          isAgentic: data.isAgentic || false,
+          tokenCount: data.tokenCount || { inputTokens: 0, outputTokens: 0 },
+          bubbles: extractBubbles(data.conversation),
+          workspaces: workspaceInfo.workspaces,
+          files: workspaceInfo.files,
+          size: Math.round(size / 1024) // Size in KB
+        };
+
+        conversations.push(conversation);
+      } catch (e) {
+        console.error(`Failed to parse ${key}:`, e.message);
+      }
+    }
+  }
+
+  db.close();
+  return conversations;
+}
+
+// API endpoint: Get global state info
+app.get('/api/global-state', (req, res) => {
+  try {
+    const dbPath = detectGlobalStatePath();
+
+    if (!dbPath) {
+      return res.json({
+        success: false,
+        message: 'Global state database not found'
+      });
+    }
+
+    const stats = fs.statSync(dbPath);
+
+    res.json({
+      success: true,
+      path: dbPath,
+      size: stats.size,
+      sizeFormatted: `${(stats.size / 1024 / 1024).toFixed(2)} MB`
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// API endpoint: Get all composer conversations
+app.get('/api/composer-conversations', async (req, res) => {
+  try {
+    const dbPath = detectGlobalStatePath();
+
+    if (!dbPath) {
+      return res.status(404).json({
+        error: 'Global state database not found',
+        hint: 'Make sure Cursor is installed and has been used'
+      });
+    }
+
+    const conversations = await extractComposerConversations(dbPath);
+
+    res.json({
+      success: true,
+      count: conversations.length,
+      conversations
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// API endpoint: Get single conversation by ID
+app.get('/api/composer-conversations/:composerId', async (req, res) => {
+  try {
+    const { composerId } = req.params;
+    const dbPath = detectGlobalStatePath();
+
+    if (!dbPath) {
+      return res.status(404).json({ error: 'Global state database not found' });
+    }
+
+    const SQL = await initSqlJs();
+    const buffer = fs.readFileSync(dbPath);
+    const db = new SQL.Database(buffer);
+
+    const query = `
+      SELECT value
+      FROM cursorDiskKV
+      WHERE key = ?
+    `;
+
+    const result = db.exec(query, [`composerData:${composerId}`]);
+
+    if (result.length === 0 || !result[0].values || result[0].values.length === 0) {
+      db.close();
+      return res.status(404).json({ error: 'Conversation not found' });
+    }
+
+    const data = JSON.parse(result[0].values[0][0].toString());
+    const conversation = {
+      composerId,
+      name: data.name || 'Untitled Conversation',
+      createdAt: data.createdAt,
+      lastUpdatedAt: data.lastUpdatedAt,
+      status: data.status || 'unknown',
+      isAgentic: data.isAgentic || false,
+      tokenCount: data.tokenCount || { inputTokens: 0, outputTokens: 0 },
+      bubbles: extractBubbles(data.conversation)
+    };
+
+    db.close();
+    res.json({ success: true, conversation });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// API endpoint: Get conversations grouped by workspace
+app.get('/api/workspaces-with-conversations', async (req, res) => {
+  try {
+    const dbPath = detectGlobalStatePath();
+
+    if (!dbPath) {
+      return res.status(404).json({ error: 'Global state database not found' });
+    }
+
+    const conversations = await extractComposerConversations(dbPath);
+
+    // Group conversations by workspace
+    const workspaceMap = {};
+
+    conversations.forEach(conv => {
+      if (conv.workspaces && conv.workspaces.length > 0) {
+        conv.workspaces.forEach(workspace => {
+          if (!workspaceMap[workspace]) {
+            workspaceMap[workspace] = {
+              name: workspace,
+              conversations: [],
+              totalConversations: 0,
+              totalMessages: 0,
+              lastActivity: 0
+            };
+          }
+
+          // Add conversation summary (not full bubbles to reduce size)
+          workspaceMap[workspace].conversations.push({
+            composerId: conv.composerId,
+            name: conv.name,
+            createdAt: conv.createdAt,
+            lastUpdatedAt: conv.lastUpdatedAt,
+            status: conv.status,
+            isAgentic: conv.isAgentic,
+            bubbleCount: conv.bubbles.length,
+            tokenCount: conv.tokenCount,
+            files: conv.files.slice(0, 5) // First 5 files
+          });
+
+          workspaceMap[workspace].totalConversations++;
+          workspaceMap[workspace].totalMessages += conv.bubbles.length;
+          workspaceMap[workspace].lastActivity = Math.max(
+            workspaceMap[workspace].lastActivity,
+            conv.lastUpdatedAt || conv.createdAt || 0
+          );
+        });
+      }
+    });
+
+    // Add "Unknown" workspace for conversations without workspace info
+    const unknownConvs = conversations.filter(c => !c.workspaces || c.workspaces.length === 0);
+    if (unknownConvs.length > 0) {
+      workspaceMap['Unknown'] = {
+        name: 'Unknown',
+        conversations: unknownConvs.map(conv => ({
+          composerId: conv.composerId,
+          name: conv.name,
+          createdAt: conv.createdAt,
+          lastUpdatedAt: conv.lastUpdatedAt,
+          status: conv.status,
+          isAgentic: conv.isAgentic,
+          bubbleCount: conv.bubbles.length,
+          tokenCount: conv.tokenCount,
+          files: []
+        })),
+        totalConversations: unknownConvs.length,
+        totalMessages: unknownConvs.reduce((sum, c) => sum + c.bubbles.length, 0),
+        lastActivity: Math.max(...unknownConvs.map(c => c.lastUpdatedAt || c.createdAt || 0))
+      };
+    }
+
+    // Convert to array and sort by last activity
+    const workspaces = Object.values(workspaceMap)
+      .sort((a, b) => b.lastActivity - a.lastActivity);
+
+    res.json({
+      success: true,
+      count: workspaces.length,
+      workspaces
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
 // Function to find an available port
 function findAvailablePort(startPort, maxAttempts = 10) {
   return new Promise((resolve, reject) => {

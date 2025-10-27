@@ -1,0 +1,50 @@
+[
+  {
+    "bubbleNumber": 1,
+    "type": "USER",
+    "bubbleId": "13f76bbc-92b0-4391-b4d6-aca69e7967b8",
+    "userMessage": "Installer must get a version of a package and acocrding that it should download a two files from relasese to the wasm folder. This folder can be overwritten in composer.json configuration figure from URL a proper pattern.  @https://github.com/Syntaxx-HQ/PHPX-phpwasmbuilder/releases/download/v8.3.20/php-vrzno-web.mjs @https://github.com/Syntaxx-HQ/PHPX-phpwasmbuilder/releases/download/v8.3.20/php-vrzno-web.wasm",
+    "assistantResponse": "",
+    "codeBlocks": []
+  },
+  {
+    "bubbleNumber": 2,
+    "type": "ASSISTANT",
+    "bubbleId": "594ac219-67ea-4905-a744-31844e7a4616",
+    "userMessage": "",
+    "assistantResponse": "",
+    "codeBlocks": []
+  },
+  {
+    "bubbleNumber": 3,
+    "type": "ASSISTANT",
+    "bubbleId": "28e79af9-b413-440f-9f09-76760aa25796",
+    "userMessage": "",
+    "assistantResponse": "",
+    "codeBlocks": []
+  },
+  {
+    "bubbleNumber": 4,
+    "type": "ASSISTANT",
+    "bubbleId": "a22efd0d-e202-46e2-a121-a134e3950745",
+    "userMessage": "",
+    "assistantResponse": "",
+    "codeBlocks": []
+  },
+  {
+    "bubbleNumber": 5,
+    "type": "ASSISTANT",
+    "bubbleId": "0dc49a10-b7ab-4c99-95ee-78da19233931",
+    "userMessage": "",
+    "assistantResponse": "",
+    "codeBlocks": []
+  },
+  {
+    "bubbleNumber": 6,
+    "type": "ASSISTANT",
+    "bubbleId": "ac708316-8a74-4ac6-9fa7-fd0891bc64a0",
+    "userMessage": "",
+    "assistantResponse": "",
+    "codeBlocks": []
+  }
+]

@@ -13,25 +13,82 @@
       <p>Browse and analyze Cursor/VSCode workspace storage</p>
     </header>
 
-    <div class="input-section">
-      <div class="input-group">
-        <label for="workspace-path">Workspace Storage Path:</label>
-        <input
-          type="text"
-          id="workspace-path"
-          placeholder="Detecting workspace storage path..."
-        >
-      </div>
-      <button id="scan-btn" class="btn btn-primary">📂 Scan Workspaces</button>
-      <button id="query-all-btn" class="btn btn-secondary">📂 Load all</button>
+    <div class="tabs">
+      <button class="tab active" data-tab="workspaces">Workspaces</button>
+      <button class="tab" data-tab="by-workspace">By Workspace</button>
+      <button class="tab" data-tab="conversations">Composer Conversations</button>
     </div>
 
-    <div id="loading" class="loading hidden">
+    <div id="workspaces-tab" class="tab-content active">
+      <div class="input-section">
+        <div class="input-group">
+          <label for="workspace-path">Workspace Storage Path:</label>
+          <input
+            type="text"
+            id="workspace-path"
+            placeholder="Detecting workspace storage path..."
+          >
+        </div>
+        <button id="scan-btn" class="btn btn-primary">📂 Scan Workspaces</button>
+        <button id="query-all-btn" class="btn btn-secondary">📂 Load all</button>
+      </div>
+    </div>
+
+    <div id="conversations-tab" class="tab-content">
+      <div class="conversations-header">
+        <h2>💬 Composer Conversations</h2>
+        <p>View full AI conversations with complete responses and code blocks</p>
+        <button id="load-conversations-btn" class="btn btn-primary">📂 Load Conversations</button>
+      </div>
+
+      <div id="conversations-loading" class="loading hidden">
+        <div class="spinner"></div>
+        <p>Loading conversations...</p>
+      </div>
+
+      <div id="conversations-stats" class="conversations-stats hidden"></div>
+
+      <div id="conversations-filter" class="conversations-filter hidden">
+        <input type="text" id="conversation-search" class="filter-input" placeholder="Search conversations...">
+        <select id="conversation-filter-status">
+          <option value="all">All Statuses</option>
+          <option value="completed">Completed</option>
+          <option value="pending">Pending</option>
+          <option value="error">Error</option>
+        </select>
+      </div>
+
+      <div id="conversations-list" class="conversations-list"></div>
+    </div>
+
+    <div id="by-workspace-tab" class="tab-content">
+      <div class="by-workspace-header">
+        <h2>📁 Browse by Workspace</h2>
+        <p>View conversations organized by workspace/project</p>
+        <button id="load-workspaces-btn" class="btn btn-primary">📂 Load Workspaces</button>
+      </div>
+
+      <div id="workspaces-loading" class="loading hidden">
+        <div class="spinner"></div>
+        <p>Loading workspaces...</p>
+      </div>
+
+      <div id="workspaces-stats" class="workspaces-stats hidden"></div>
+
+      <div id="workspaces-filter" class="workspaces-filter hidden">
+        <input type="text" id="workspace-search" class="filter-input" placeholder="Search workspaces...">
+      </div>
+
+      <div id="workspaces-list" class="workspaces-list"></div>
+    </div>
+
+    <!-- Workspaces tab content (loading and results are inside workspaces tab) -->
+    <div id="loading" class="loading hidden" data-parent="workspaces">
       <div class="spinner"></div>
       <p>Scanning workspaces...</p>
     </div>
 
-    <div id="results" class="results hidden">
+    <div id="results" class="results hidden" data-parent="workspaces">
       <div class="stats">
         <div class="stat-card">
           <div class="stat-value" id="total-workspaces">0</div>

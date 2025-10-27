@@ -891,3 +891,509 @@ function generateTimelineHTMLForExport(generations) {
 
   return html;
 }
+
+// ====================================
+// Composer Conversations Tab
+// ====================================
+
+// Tab switching
+const tabs = document.querySelectorAll('.tab');
+const tabContents = document.querySelectorAll('.tab-content');
+
+tabs.forEach(tab => {
+  tab.addEventListener('click', () => {
+    const tabName = tab.getAttribute('data-tab');
+
+    // Update active tab
+    tabs.forEach(t => t.classList.remove('active'));
+    tab.classList.add('active');
+
+    // Update active content
+    tabContents.forEach(content => {
+      content.classList.remove('active');
+    });
+    document.getElementById(`${tabName}-tab`).classList.add('active');
+  });
+});
+
+// Load conversations button
+const loadConversationsBtn = document.getElementById('load-conversations-btn');
+const conversationsLoading = document.getElementById('conversations-loading');
+const conversationsStats = document.getElementById('conversations-stats');
+const conversationsFilter = document.getElementById('conversations-filter');
+const conversationsList = document.getElementById('conversations-list');
+const conversationSearch = document.getElementById('conversation-search');
+const conversationFilterStatus = document.getElementById('conversation-filter-status');
+
+let allConversations = [];
+
+loadConversationsBtn.addEventListener('click', loadConversations);
+
+async function loadConversations() {
+  loadConversationsBtn.disabled = true;
+  loadConversationsBtn.innerHTML = '⏳ Loading...';
+  conversationsLoading.classList.remove('hidden');
+  conversationsList.innerHTML = '';
+  conversationsStats.classList.add('hidden');
+  conversationsFilter.classList.add('hidden');
+
+  try {
+    const response = await fetch(`${API_URL}/api/composer-conversations`);
+    const data = await response.json();
+
+    if (data.success) {
+      allConversations = data.conversations;
+      displayConversationsStats(allConversations);
+      displayConversations(allConversations);
+      conversationsStats.classList.remove('hidden');
+      conversationsFilter.classList.remove('hidden');
+    } else {
+      conversationsList.innerHTML = `<div class="error-message">❌ Error: ${data.error || 'Failed to load conversations'}</div>`;
+    }
+  } catch (error) {
+    conversationsList.innerHTML = `<div class="error-message">❌ Error: ${error.message}</div>`;
+  } finally {
+    conversationsLoading.classList.add('hidden');
+    loadConversationsBtn.disabled = false;
+    loadConversationsBtn.innerHTML = '📂 Load Conversations';
+  }
+}
+
+function displayConversationsStats(conversations) {
+  if (!conversations || conversations.length === 0) {
+    conversationsStats.innerHTML = '<div class="no-results">No conversations found</div>';
+    return;
+  }
+
+  const totalBubbles = conversations.reduce((sum, conv) => sum + conv.bubbles.length, 0);
+  const totalTokens = conversations.reduce((sum, conv) => {
+    const tokens = conv.tokenCount || { inputTokens: 0, outputTokens: 0 };
+    return sum + tokens.inputTokens + tokens.outputTokens;
+  }, 0);
+  const completedCount = conversations.filter(c => c.status === 'completed').length;
+  const agenticCount = conversations.filter(c => c.isAgentic).length;
+
+  conversationsStats.innerHTML = `
+    <div class="stats">
+      <div class="stat-card">
+        <div class="stat-value">${conversations.length}</div>
+        <div class="stat-label">Total Conversations</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value">${totalBubbles}</div>
+        <div class="stat-label">Total Messages</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value">${Math.round(totalTokens / 1000)}K</div>
+        <div class="stat-label">Total Tokens</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value">${completedCount}</div>
+        <div class="stat-label">Completed</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value">${agenticCount}</div>
+        <div class="stat-label">Agentic</div>
+      </div>
+    </div>
+  `;
+}
+
+function displayConversations(conversations) {
+  if (!conversations || conversations.length === 0) {
+    conversationsList.innerHTML = '<div class="no-results">No conversations found</div>';
+    return;
+  }
+
+  // Sort by lastUpdatedAt descending
+  const sorted = [...conversations].sort((a, b) => b.lastUpdatedAt - a.lastUpdatedAt);
+
+  conversationsList.innerHTML = sorted.map(conv => createConversationCard(conv)).join('');
+
+  // Add click handlers for view buttons
+  document.querySelectorAll('.expand-conversation-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const composerId = btn.getAttribute('data-composer-id');
+      const conversation = allConversations.find(c => c.composerId === composerId);
+      if (conversation) {
+        showFullConversation(conversation);
+      }
+    });
+  });
+}
+
+function createConversationCard(conversation) {
+  const date = new Date(conversation.lastUpdatedAt);
+  const dateStr = date.toLocaleString();
+  const relativeTime = getRelativeTime(conversation.lastUpdatedAt);
+
+  const tokens = conversation.tokenCount || { inputTokens: 0, outputTokens: 0 };
+  const totalTokens = tokens.inputTokens + tokens.outputTokens;
+
+  // Get first user message as preview
+  const firstUserBubble = conversation.bubbles.find(b => b.type === 'USER');
+  const preview = firstUserBubble?.userMessage || 'No content';
+  const previewText = preview.length > 200 ? preview.substring(0, 200) + '...' : preview;
+
+  return `
+    <div class="conversation-card" data-composer-id="${conversation.composerId}">
+      <div class="conversation-header">
+        <div class="conversation-title">
+          <h3>${escapeHtml(conversation.name || 'Untitled Conversation')}</h3>
+          <span class="conversation-id">${conversation.composerId.substring(0, 8)}</span>
+        </div>
+        <div class="conversation-meta">
+          <span class="conversation-date" title="${dateStr}">${relativeTime}</span>
+          <span class="conversation-status status-${conversation.status}">${conversation.status}</span>
+          ${conversation.isAgentic ? '<span class="agentic-badge">🤖 Agentic</span>' : ''}
+        </div>
+      </div>
+
+      <div class="conversation-stats-row">
+        <span class="conversation-stat">💬 ${conversation.bubbles.length} messages</span>
+        <span class="conversation-stat">🔢 ${Math.round(totalTokens / 1000)}K tokens</span>
+        <span class="conversation-stat">⏰ ${dateStr}</span>
+      </div>
+
+      <div class="conversation-preview">${escapeHtml(previewText)}</div>
+
+      <button class="expand-conversation-btn" data-composer-id="${conversation.composerId}">
+        👁️ View Full Conversation
+      </button>
+    </div>
+  `;
+}
+
+function showFullConversation(conversation) {
+  const bubblesHtml = conversation.bubbles.map((bubble, index) => {
+    if (bubble.type === 'USER') {
+      return `
+        <div class="bubble user-bubble">
+          <div class="bubble-header">
+            <span class="bubble-type">👤 USER</span>
+            <span class="bubble-number">#${bubble.bubbleNumber}</span>
+          </div>
+          <div class="bubble-content">
+            <pre class="bubble-text">${escapeHtml(bubble.userMessage)}</pre>
+          </div>
+        </div>
+      `;
+    } else {
+      const hasResponse = bubble.assistantResponse && bubble.assistantResponse.trim().length > 0;
+      const hasCodeBlocks = bubble.codeBlocks && bubble.codeBlocks.length > 0;
+
+      return `
+        <div class="bubble assistant-bubble">
+          <div class="bubble-header">
+            <span class="bubble-type">🤖 ASSISTANT</span>
+            <span class="bubble-number">#${bubble.bubbleNumber}</span>
+            ${bubble.tokenCount ? `<span class="bubble-tokens">${bubble.tokenCount.inputTokens + bubble.tokenCount.outputTokens} tokens</span>` : ''}
+          </div>
+          <div class="bubble-content">
+            ${hasResponse ? `
+              <div class="response-text">
+                <div class="response-label">Response:</div>
+                <pre class="bubble-text">${escapeHtml(bubble.assistantResponse)}</pre>
+              </div>
+            ` : '<div class="no-response">No response recorded</div>'}
+
+            ${hasCodeBlocks ? `
+              <div class="code-blocks">
+                <h4 class="code-blocks-header">📝 Code Changes (${bubble.codeBlocks.length})</h4>
+                ${bubble.codeBlocks.map(block => `
+                  <div class="code-block">
+                    <div class="code-block-header">
+                      <span class="file-path">${escapeHtml(block.filePath)}</span>
+                      <span class="language-badge">${escapeHtml(block.language)}</span>
+                    </div>
+                    <pre class="code-content"><code>${escapeHtml(block.code)}</code></pre>
+                  </div>
+                `).join('')}
+              </div>
+            ` : ''}
+          </div>
+        </div>
+      `;
+    }
+  }).join('');
+
+  const tokens = conversation.tokenCount || { inputTokens: 0, outputTokens: 0 };
+  const date = new Date(conversation.lastUpdatedAt);
+
+  const overlay = document.createElement('div');
+  overlay.className = 'full-conversation-overlay';
+  overlay.innerHTML = `
+    <div class="full-conversation">
+      <div class="full-conversation-header">
+        <div class="full-conversation-title">
+          <h2>${escapeHtml(conversation.name || 'Untitled Conversation')}</h2>
+          <div class="full-conversation-meta">
+            <span class="conversation-id">${conversation.composerId}</span>
+            <span class="conversation-status status-${conversation.status}">${conversation.status}</span>
+            ${conversation.isAgentic ? '<span class="agentic-badge">🤖 Agentic</span>' : ''}
+          </div>
+        </div>
+        <button class="close-conversation-btn">✕</button>
+      </div>
+
+      <div class="full-conversation-stats">
+        <span>💬 ${conversation.bubbles.length} messages</span>
+        <span>🔢 ${tokens.inputTokens + tokens.outputTokens} tokens (${tokens.inputTokens} in / ${tokens.outputTokens} out)</span>
+        <span>⏰ ${date.toLocaleString()}</span>
+      </div>
+
+      <div class="conversation-bubbles">
+        ${bubblesHtml}
+      </div>
+    </div>
+  `;
+
+  document.body.appendChild(overlay);
+
+  // Close handlers
+  const closeBtn = overlay.querySelector('.close-conversation-btn');
+  closeBtn.addEventListener('click', () => {
+    document.body.removeChild(overlay);
+  });
+
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) {
+      document.body.removeChild(overlay);
+    }
+  });
+
+  // ESC key to close
+  const handleEsc = (e) => {
+    if (e.key === 'Escape') {
+      document.body.removeChild(overlay);
+      document.removeEventListener('keydown', handleEsc);
+    }
+  };
+  document.addEventListener('keydown', handleEsc);
+}
+
+// Search and filter handlers
+conversationSearch.addEventListener('input', filterConversations);
+conversationFilterStatus.addEventListener('change', filterConversations);
+
+function filterConversations() {
+  const searchTerm = conversationSearch.value.toLowerCase().trim();
+  const statusFilter = conversationFilterStatus.value;
+
+  let filtered = allConversations;
+
+  // Filter by status
+  if (statusFilter !== 'all') {
+    filtered = filtered.filter(conv => conv.status === statusFilter);
+  }
+
+  // Filter by search term
+  if (searchTerm) {
+    filtered = filtered.filter(conv => {
+      const name = (conv.name || '').toLowerCase();
+      const composerId = conv.composerId.toLowerCase();
+      const hasMatchingBubble = conv.bubbles.some(bubble => {
+        const userMsg = (bubble.userMessage || '').toLowerCase();
+        const assistantMsg = (bubble.assistantResponse || '').toLowerCase();
+        return userMsg.includes(searchTerm) || assistantMsg.includes(searchTerm);
+      });
+
+      return name.includes(searchTerm) || composerId.includes(searchTerm) || hasMatchingBubble;
+    });
+  }
+
+  displayConversations(filtered);
+}
+
+// ====================================
+// By Workspace Tab
+// ====================================
+
+const loadWorkspacesBtn = document.getElementById('load-workspaces-btn');
+const workspacesLoading = document.getElementById('workspaces-loading');
+const workspacesStats = document.getElementById('workspaces-stats');
+const workspacesFilter = document.getElementById('workspaces-filter');
+const workspacesList = document.getElementById('workspaces-list');
+const workspaceSearch = document.getElementById('workspace-search');
+
+let allWorkspaces = [];
+
+loadWorkspacesBtn.addEventListener('click', loadWorkspaces);
+
+async function loadWorkspaces() {
+  loadWorkspacesBtn.disabled = true;
+  loadWorkspacesBtn.innerHTML = '⏳ Loading...';
+  workspacesLoading.classList.remove('hidden');
+  workspacesList.innerHTML = '';
+  workspacesStats.classList.add('hidden');
+  workspacesFilter.classList.add('hidden');
+
+  try {
+    const response = await fetch(`${API_URL}/api/workspaces-with-conversations`);
+    const data = await response.json();
+
+    if (data.success) {
+      allWorkspaces = data.workspaces;
+      displayWorkspacesStats(allWorkspaces);
+      displayWorkspaces(allWorkspaces);
+      workspacesStats.classList.remove('hidden');
+      workspacesFilter.classList.remove('hidden');
+    } else {
+      workspacesList.innerHTML = `<div class="error-message">❌ Error: ${data.error || 'Failed to load workspaces'}</div>`;
+    }
+  } catch (error) {
+    workspacesList.innerHTML = `<div class="error-message">❌ Error: ${error.message}</div>`;
+  } finally {
+    workspacesLoading.classList.add('hidden');
+    loadWorkspacesBtn.disabled = false;
+    loadWorkspacesBtn.innerHTML = '📂 Load Workspaces';
+  }
+}
+
+function displayWorkspacesStats(workspaces) {
+  if (!workspaces || workspaces.length === 0) {
+    workspacesStats.innerHTML = '<div class="no-results">No workspaces found</div>';
+    return;
+  }
+
+  const totalConversations = workspaces.reduce((sum, ws) => sum + ws.totalConversations, 0);
+  const totalMessages = workspaces.reduce((sum, ws) => sum + ws.totalMessages, 0);
+
+  workspacesStats.innerHTML = `
+    <div class="stats">
+      <div class="stat-card">
+        <div class="stat-value">${workspaces.length}</div>
+        <div class="stat-label">Workspaces</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value">${totalConversations}</div>
+        <div class="stat-label">Total Conversations</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-value">${totalMessages}</div>
+        <div class="stat-label">Total Messages</div>
+      </div>
+    </div>
+  `;
+}
+
+function displayWorkspaces(workspaces) {
+  if (!workspaces || workspaces.length === 0) {
+    workspacesList.innerHTML = '<div class="no-results">No workspaces found</div>';
+    return;
+  }
+
+  console.log('Displaying', workspaces.length, 'workspaces');
+  console.log('First workspace:', workspaces[0]);
+
+  workspacesList.innerHTML = workspaces.map(ws => createWorkspaceCard(ws)).join('');
+
+  console.log('HTML rendered, adding event listeners...');
+
+  // Add click handlers for expand buttons
+  document.querySelectorAll('.expand-workspace-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const workspaceName = btn.getAttribute('data-workspace');
+      console.log('Expand clicked for workspace:', workspaceName);
+      const workspace = allWorkspaces.find(w => w.name === workspaceName);
+      if (workspace) {
+        toggleWorkspaceExpand(workspaceName);
+      }
+    });
+  });
+
+  // Add click handlers for view conversation buttons
+  document.querySelectorAll('.view-workspace-conversation-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const composerId = btn.getAttribute('data-composer-id');
+      // Fetch and show full conversation
+      fetch(`${API_URL}/api/composer-conversations/${composerId}`)
+        .then(res => res.json())
+        .then(data => {
+          if (data.success) {
+            showFullConversation(data.conversation);
+          }
+        });
+    });
+  });
+}
+
+function createWorkspaceCard(workspace) {
+  const lastActivity = new Date(workspace.lastActivity);
+  const relativeTime = getRelativeTime(workspace.lastActivity);
+
+  return `
+    <div class="workspace-card" data-workspace="${escapeHtml(workspace.name)}">
+      <div class="workspace-header">
+        <div class="workspace-title">
+          <h3>📁 ${escapeHtml(workspace.name)}</h3>
+        </div>
+        <div class="workspace-meta">
+          <span class="workspace-stat">${workspace.totalConversations} conversations</span>
+          <span class="workspace-stat">${workspace.totalMessages} messages</span>
+          <span class="workspace-date" title="${lastActivity.toLocaleString()}">${relativeTime}</span>
+        </div>
+      </div>
+
+      <button class="expand-workspace-btn" data-workspace="${escapeHtml(workspace.name)}">
+        <span class="expand-icon">▼</span> Show Conversations
+      </button>
+
+      <div class="workspace-conversations hidden" id="workspace-${escapeHtml(workspace.name).replace(/[^a-z0-9]/gi, '_')}">
+        ${workspace.conversations.map(conv => `
+          <div class="workspace-conversation-item">
+            <div class="workspace-conversation-title">${escapeHtml(conv.name || 'Untitled')}</div>
+            <div class="workspace-conversation-meta">
+              <span>${conv.bubbleCount} messages</span>
+              ${conv.isAgentic ? '<span class="agentic-badge">🤖 Agentic</span>' : ''}
+              <span>${new Date(conv.lastUpdatedAt || conv.createdAt).toLocaleDateString()}</span>
+            </div>
+            <button class="view-workspace-conversation-btn" data-composer-id="${conv.composerId}">
+              👁️ View
+            </button>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+  `;
+}
+
+function toggleWorkspaceExpand(workspaceName) {
+  const safeWorkspaceName = workspaceName.replace(/[^a-z0-9]/gi, '_');
+  const conversationsDiv = document.getElementById(`workspace-${safeWorkspaceName}`);
+  const button = document.querySelector(`.expand-workspace-btn[data-workspace="${workspaceName}"]`);
+
+  if (!conversationsDiv || !button) {
+    console.error('Could not find elements for workspace:', workspaceName);
+    return;
+  }
+
+  if (conversationsDiv.classList.contains('hidden')) {
+    conversationsDiv.classList.remove('hidden');
+    button.innerHTML = '<span class="expand-icon">▲</span> Hide Conversations';
+  } else {
+    conversationsDiv.classList.add('hidden');
+    button.innerHTML = '<span class="expand-icon">▼</span> Show Conversations';
+  }
+}
+
+// Search handler for workspaces
+workspaceSearch.addEventListener('input', filterWorkspaces);
+
+function filterWorkspaces() {
+  const searchTerm = workspaceSearch.value.toLowerCase().trim();
+
+  let filtered = allWorkspaces;
+
+  if (searchTerm) {
+    filtered = filtered.filter(ws => {
+      const name = ws.name.toLowerCase();
+      const hasMatchingConv = ws.conversations.some(conv =>
+        (conv.name || '').toLowerCase().includes(searchTerm)
+      );
+      return name.includes(searchTerm) || hasMatchingConv;
+    });
+  }
+
+  displayWorkspaces(filtered);
+}
